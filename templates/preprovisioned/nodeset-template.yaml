@@ -1,0 +1,74 @@
+# Preprovisioned RHEL EDPM NodeSet for the productized control plane.
+# Rendered by scripts/gen-preprovisioned-nodeset.sh; the placeholders below
+# are substituted by that script, see its header for the full list.
+apiVersion: dataplane.openstack.org/v1beta1
+kind: OpenStackDataPlaneNodeSet
+metadata:
+  name: openstack-edpm-rhel
+spec:
+  tlsEnabled: true
+  # Optional: resources for the main Ansible EE Job container.
+  # 1500m CPU request (below the 2 CPU limit) gives 2 default forks.
+  ansibleEEResources:
+    requests:
+      cpu: 1500m
+      memory: 512Mi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  env:
+    - name: ANSIBLE_FORCE_COLOR
+      value: "True"
+  # Standard preprovisioned service list, without the community repo-setup
+  # (RHEL nodes get their repositories from rhc/subscription-manager).
+  services:
+    - redhat
+    - bootstrap
+    - download-cache
+    - configure-network
+    - validate-network
+    - install-os
+    - configure-os
+    - ssh-known-hosts
+    - run-os
+    - reboot-os
+    - install-certs
+    - ovn
+    - neutron-ovn
+    - neutron-metadata
+    - libvirt
+    - nova
+    - telemetry
+  preProvisioned: true
+  networkAttachments:
+  - ctlplane
+  nodes:
+${NODES}
+  nodeTemplate:
+    ansibleSSHPrivateKeySecret: dataplane-ansible-ssh-private-key-secret
+    ansible:
+      ansibleUser: ${ANSIBLE_USER}
+${RH_DATASOURCES}
+      ansibleVars:
+${BOOTSTRAP_COMMAND}
+        edpm_network_config_hide_sensitive_logs: false
+        edpm_network_config_template: |
+${NETWORK_TEMPLATE}
+        # os-net-config with the nmstate provider (the default); the direct
+        # nmstate tool is experimental and rejected by the productized runner.
+        edpm_network_config_nmstate: true
+        neutron_physical_bridge_name: br-ex
+        neutron_public_interface_name: eth0
+        # edpm_nodes_validation
+        edpm_nodes_validation_validate_controllers_icmp: false
+        edpm_nodes_validation_validate_gateway_icmp: false
+        ctlplane_dns_nameservers:
+          - 192.168.122.1
+        dns_search_domains: []
+        gather_facts: false
+        enable_debug: false
+        # edpm firewall
+        edpm_sshd_configure_firewall: true
+        edpm_sshd_allowed_ranges: ['192.168.122.0/24']
+        # SELinux module
+        edpm_selinux_mode: enforcing
