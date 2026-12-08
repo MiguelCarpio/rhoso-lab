@@ -33,6 +33,15 @@ EDPM_TOTAL_NODES ?= 2
 EDPM_CPUS ?= 8
 EDPM_RAM ?= 20
 EDPM_DISK ?= 70
+# EDPM node OS: CentOS Stream version; empty = install_yamls default
+# (currently 10). Defaults to 9 automatically when the control plane was
+# deployed with REDHAT_OPERATORS=true: productized RHOSO 18.0 supports RHEL
+# 9.2/9.4/9.6 data plane nodes (CentOS Stream is unsupported but works as a
+# dev stand-in).
+CENTOS_STREAM_VERSION ?=
+# Custom EDPM node OS image (e.g. a RHEL 9.6 qcow2); optional, overrides the
+# CentOS Stream image derived from CENTOS_STREAM_VERSION.
+EDPM_IMAGE_URL ?=
 
 # Use the productized operator from the redhat-operators catalog
 # (channel stable-v1.0) instead of the quay.io community index.
@@ -176,6 +185,7 @@ deploy_rhoso_controlplane: check-var-PULL_SECRET prerequisites ensure_crc_binary
 	echo Deploying RHOSO operators && \
 	REDHAT_OPERATORS=$(REDHAT_OPERATORS) make -C $(INSTALL_YAMLS_DIR) OUT=$(abspath $(INSTALL_YAMLS_DIR)/out) openstack && \
 	REDHAT_OPERATORS=$(REDHAT_OPERATORS) make -C $(INSTALL_YAMLS_DIR) OUT=$(abspath $(INSTALL_YAMLS_DIR)/out) openstack_init && \
+	mkdir -p $(LAB_OUTPUT_DIR) && echo $(REDHAT_OPERATORS) > $(LAB_OUTPUT_DIR)/redhat-operators && \
 	echo Preparing Cinder LVM node label && \
 	oc label node --all openstack.org/cinder-lvm= && \
 	echo Rendering control plane CR from the cinder-operator LVM nvme-tcp sample && \
@@ -198,6 +208,13 @@ deploy_rhoso_controlplane: check-var-PULL_SECRET prerequisites ensure_crc_binary
 deploy_rhoso_dataplane: ensure_install_yamls ensure_openshift_client ## Deploy EDPM compute VMs and provision the dataplane
 	@PATH="$(HOME)/bin:$$PATH"; eval "$$(crc oc-env)" && \
 	oc login -u kubeadmin -p $$(grep KUBEADMIN_PWD $(INSTALL_YAMLS_DIR)/.secrets.env | sed 's/.*?= *//') https://api.crc.testing:6443 && \
+	CS="$(CENTOS_STREAM_VERSION)" && \
+	if [ -z "$$CS" ] && [ "$$(cat $(LAB_OUTPUT_DIR)/redhat-operators 2>/dev/null)" = "true" ]; then \
+		echo "Productized operator detected (out/redhat-operators): defaulting EDPM node image to CentOS Stream 9"; \
+		CS=9; \
+	fi && \
+	if [ -n "$$CS" ]; then export CENTOS_STREAM_VERSION="$$CS"; fi && \
+	if [ -n "$(EDPM_IMAGE_URL)" ]; then export EDPM_IMAGE_URL="$(EDPM_IMAGE_URL)"; fi && \
 	echo Creating $(EDPM_TOTAL_NODES) EDPM compute VMs && \
 	EDPM_TOTAL_NODES=$(EDPM_TOTAL_NODES) EDPM_COMPUTE_VCPUS=$(EDPM_CPUS) \
 		EDPM_COMPUTE_RAM=$(EDPM_RAM) EDPM_COMPUTE_DISK_SIZE=$(EDPM_DISK) \

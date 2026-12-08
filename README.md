@@ -32,10 +32,12 @@ make deploy_rhoso_dataplane                                 # EDPM VMs + datapla
 ```
 
 Productized operators from the redhat-operators catalog instead of the
-quay.io community index:
+quay.io community index. The dataplane then defaults to CentOS Stream 9
+automatically (RHOSO 18.0 supports RHEL 9.2/9.4/9.6 data plane nodes):
 
 ```bash
 PULL_SECRET=~/pull-secret REDHAT_OPERATORS=true make deploy_rhoso_controlplane
+make deploy_rhoso_dataplane
 ```
 
 ### 3. Verify
@@ -66,6 +68,12 @@ make clean_rhoso_controlplane # Delete the RHOSO workload and the OCP host clust
 - `EDPM_CPUS` - vCPUs per EDPM compute VM (default: `8`)
 - `EDPM_RAM` - Memory (GiB) per EDPM compute VM (default: `20`)
 - `EDPM_DISK` - Disk (GB) per EDPM compute VM (default: `70`)
+- `CENTOS_STREAM_VERSION` - Node OS CentOS Stream version (default:
+  install_yamls, currently `10`; `9` after a `REDHAT_OPERATORS=true`
+  control-plane deployment, since RHOSO 18.0 supports RHEL 9.2/9.4/9.6
+  data plane nodes)
+- `EDPM_IMAGE_URL` - Custom node OS qcow2 (e.g. a RHEL 9.6 image),
+  overrides the CentOS Stream image derived from `CENTOS_STREAM_VERSION`
 
 **Operators:**
 - `REDHAT_OPERATORS` - `true` installs the productized operator from the
