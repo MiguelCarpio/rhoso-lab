@@ -1,12 +1,12 @@
 # RHOSO Lab
 
-Automated deployment toolkit for a Red Hat OpenStack Services on OpenShift (RHOSO) lab on a single host: OpenShift via CRC, RHOSO control plane with Cinder (LVM/nvme-tcp) and Swift-backed cinderBackup, and EDPM compute nodes as libvirt VMs.
+Automated deployment toolkit for an OpenStack on OpenShift lab on a single host — community (openstack-k8s-operators) or productized (RHOSO): OpenShift via CRC, an OpenStack control plane with Cinder (LVM/nvme-tcp) and Swift-backed cinderBackup, and EDPM compute nodes as libvirt VMs.
 
 This is a wrapper of:
 
 - **OpenShift via CRC** — pinned CRC version (OpenShift 4.20.5), using the
   devsetup from [install_yamls](https://github.com/openstack-k8s-operators/install_yamls.git).
-- **RHOSO control plane with Cinder** — from the cinder-operator
+- **OpenStack control plane with Cinder** — from the cinder-operator
   [LVM nvme-tcp sample](https://github.com/openstack-k8s-operators/cinder-operator/tree/main/config/samples/backends/lvm/nvme-tcp)
   (includes Swift-backed cinderBackup and the LVM/nvme MachineConfigs).
 - **EDPM dataplane** — libvirt VMs provisioned via install_yamls devsetup
@@ -14,7 +14,7 @@ This is a wrapper of:
 
 ## Quick Start
 
-### 1. Configure Deployment
+### 1. Prerequisites
 
 ```bash
 # Download the pull secret (defaults to ~/pull-secret):
@@ -22,36 +22,50 @@ This is a wrapper of:
 ```
 
 All configuration is via environment variables or command line; the Makefile
-has sane defaults for everything except `PULL_SECRET`.
+has sane defaults for everything except `PULL_SECRET`. See
+[Configuration](#configuration) for the full variable reference.
 
 ### 2. Deploy
 
+By default the dataplane targets deploy two EDPM compute nodes;
+customize with `EDPM_TOTAL_NODES`.
+
+**Community (openstack-k8s-operators)**
+
 ```bash
-PULL_SECRET=~/pull-secret make deploy_rhoso_controlplane   # CRC + operators + control plane
-make deploy_rhoso_dataplane                                 # EDPM VMs + dataplane
+PULL_SECRET=~/pull-secret make deploy_openstack_k8s_controlplane   # CRC + operators + control plane
+make deploy_openstack_k8s_dataplane                                 # EDPM VMs + dataplane
 ```
 
-Productized operators from the redhat-operators catalog instead of the
-quay.io community index. The dataplane then defaults to CentOS Stream 9
-automatically (RHOSO 18.0 supports RHEL 9.2/9.4/9.6 data plane nodes):
+**Productized (RHOSO)**
 
 ```bash
-PULL_SECRET=~/pull-secret REDHAT_OPERATORS=true make deploy_rhoso_controlplane
-make deploy_rhoso_dataplane
+PULL_SECRET=~/pull-secret make deploy_rhoso_controlplane
+```
+
+RHOSO 18.0 supports RHEL 9.2/9.4/9.6 data plane nodes only; deploy the
+RHEL dataplane with:
+
+```bash
+# Builds a RHEL qcow2 via the Image Builder API, creates the VMs,
+# registers them with RHSM, then deploys the preprovisioned NodeSet
+# (RH secrets, no community repo-setup):
+REDHAT_OFFLINE_TOKEN=<token> RHSM_ORG=<org-id> RHSM_ACTIVATION_KEY=<key> \
+  make deploy_rhoso_dataplane
 ```
 
 ### 3. Verify
 
 ```bash
-make verify_controlplane   # CRC/OpenShift version, control plane readiness
-make verify_dataplane      # dataplane CRs, nova computes, hypervisors, cinder services
+make verify_openstack_controlplane   # CRC/OpenShift version, control plane readiness
+make verify_openstack_dataplane      # dataplane CRs, nova computes, hypervisors, cinder services
 ```
 
 ### 4. Teardown
 
 ```bash
-make clean_rhoso_dataplane    # Delete the EDPM nodes
-make clean_rhoso_controlplane # Delete the RHOSO workload and the OCP host cluster
+make clean_openstack_dataplane    # Delete the EDPM nodes
+make clean_openstack_controlplane # Delete the OpenStack workload and the OCP host cluster
 ```
 
 ## Configuration
@@ -69,21 +83,40 @@ make clean_rhoso_controlplane # Delete the RHOSO workload and the OCP host clust
 - `EDPM_RAM` - Memory (GiB) per EDPM compute VM (default: `20`)
 - `EDPM_DISK` - Disk (GB) per EDPM compute VM (default: `70`)
 - `CENTOS_STREAM_VERSION` - Node OS CentOS Stream version (default:
-  install_yamls, currently `10`; `9` after a `REDHAT_OPERATORS=true`
-  control-plane deployment, since RHOSO 18.0 supports RHEL 9.2/9.4/9.6
-  data plane nodes)
-- `EDPM_IMAGE_URL` - Custom node OS qcow2 (e.g. a RHEL 9.6 image),
-  overrides the CentOS Stream image derived from `CENTOS_STREAM_VERSION`
+  install_yamls, currently `10`)
 
-**Operators:**
-- `REDHAT_OPERATORS` - `true` installs the productized operator from the
-  redhat-operators catalog (channel stable-v1.0) instead of the quay.io
-  community index (default: `false`)
+**RHEL EDPM nodes (productized):**
+- `REDHAT_OFFLINE_TOKEN` - Red Hat offline token for the Image Builder API
+  (https://access.redhat.com/management/api/new); required to build the
+  image, not needed when it is already cached
+- `RHEL_IMAGE_DISTRIBUTION` - Distribution to build (default: `rhel-9.6`)
+- `RHEL_IMAGE_BUILD_RETRIES`, `RHEL_IMAGE_BUILD_DELAY` - Compose poll
+  settings; retries * delay must stay under the ~15 min token life
+  (defaults: `40`, `20`)
+- `RHEL_IMAGE_CACHE_DIR` - Private dir staging the built image (default:
+  `~/.cache/rhoso-lab`)
+- `RHSM_ORG`, `RHSM_ACTIVATION_KEY` - RHSM registration of the VMs;
+  registration is skipped when the activation key is empty
+- `EDPM_ANSIBLE_USER` - Ansible SSH user on the RHEL nodes (default: `root`)
+- `REDHAT_REGISTRY_USERNAME`, `REDHAT_REGISTRY_PASSWORD` - registry.redhat.io
+  credentials for the `redhat-registry` secret; when empty, extracted from
+  the pull secret
+- `RHSM_RELEASE` - RHEL release pin for RHSM, derived from
+  `RHEL_IMAGE_DISTRIBUTION`; set manually and quoted for 9.5 and below
+  (e.g. `"9.4"`)
+- `RHOSO_REPOS` - Repositories enabled on the RHEL nodes (rendered into
+  `edpm_bootstrap_command` and `rhc_repositories`); EUS by default:
+  `rhel-9-for-x86_64-baseos-eus-rpms`,
+  `rhel-9-for-x86_64-appstream-eus-rpms`,
+  `rhel-9-for-x86_64-highavailability-eus-rpms`,
+  `fast-datapath-for-rhel-9-x86_64-rpms`,
+  `rhoso-18.0-for-rhel-9-x86_64-rpms`,
+  `rhceph-7-tools-for-rhel-9-x86_64-rpms`
 
 **Timeouts:**
 - `CTRLPLANE_WAIT_TIMEOUT` - Control plane readiness wait (default: `30m`)
 - `DATAPLANE_WAIT_TIMEOUT` - Dataplane readiness wait (default: `2h`)
 
-## Documentation
+## Command reference
 
-Run `make help` for command reference.
+Run `make help` for the target reference.
