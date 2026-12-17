@@ -7,6 +7,10 @@
 #     cinderBackup, from the cinder-operator sample chain:
 #     https://github.com/openstack-k8s-operators/cinder-operator/config/samples/backends/lvm/nvme-tcp
 #   - EDPM dataplane as libvirt VMs (install_yamls devsetup)
+#
+# Multi-instance mode (multiple isolated RHOSO instances on one host) wraps
+# multi-rhoso instead; see MULTI_RHOSO.md:
+#   https://github.com/rhos-vaf/multi-rhoso
 
 # ============================================================================
 # CONFIGURATION VARIABLES
@@ -88,6 +92,19 @@ OPENSHIFT_CLIENT ?= $(shell which oc 2>/dev/null || echo $(HOME)/bin/oc)
 OPENSHIFT_INSTALL ?= $(shell which openshift-install 2>/dev/null || echo $(HOME)/bin/openshift-install)
 OPENSHIFT_RELEASE ?= stable-4.20
 
+# Multi-instance mode: multi-rhoso checkout and instance selection.
+# multi-rhoso provides the shared tooling targets (prerequisites,
+# ensure_openshift_client, ensure_openshift_install) and the deployment
+# targets (openshift, infrastructure, instance, clean-*) that this Makefile
+# delegates to.
+MULTI_RHOSO_REPO ?= https://github.com/rhos-vaf/multi-rhoso.git
+MULTI_RHOSO_BRANCH ?= main
+MULTI_RHOSO_DIR ?= out/multi-rhoso
+# Instance number for multi-rhoso-instance / multi-rhoso-clean-instance:
+# sources config/rhoso<N>.local.sh (preferred) or config/rhoso<N>.example.sh
+# from the multi-rhoso checkout.
+MULTI_RHOSO_INSTANCE ?= 1
+
 # ============================================================================
 # VALIDATION
 # ============================================================================
@@ -121,16 +138,24 @@ help:
 	@echo "  make <target>"
 	@echo ""
 	@echo "Targets:"
-	@printf "\033[1m1. Deploy (community: openstack-k8s-operators)\033[0m\n"
-	@printf "  \033[36m%-35s\033[0m %s\n" deploy_openstack_k8s_controlplane "Deploy OCP (CRC) + OpenStack operators + control plane with Cinder LVM and Swift backup"
+	@printf "\033[1m1. OpenShift (CRC)\033[0m\n"
+	@printf "  \033[36m%-35s\033[0m %s\n" openshift "Deploy OpenShift (CRC) + dev tools (via multi-rhoso)"
+	@printf "\n\033[1m2. Deploy (community: openstack-k8s-operators)\033[0m\n"
+	@printf "  \033[36m%-35s\033[0m %s\n" deploy_openstack_k8s_controlplane "Deploy OpenStack operators + control plane with Cinder LVM and Swift backup"
 	@printf "  \033[36m%-35s\033[0m %s\n" deploy_openstack_k8s_dataplane "Deploy EDPM compute VMs (CentOS Stream) and provision the dataplane"
-	@printf "\n\033[1m2. Deploy (productized: RHOSO)\033[0m\n"
+	@printf "\n\033[1m3. Deploy (productized: RHOSO)\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" deploy_rhoso_controlplane "Deploy the productized (RHOSO) control plane from the redhat-operators catalog"
 	@printf "  \033[36m%-35s\033[0m %s\n" deploy_rhoso_dataplane "Deploy the dataplane on the preprovisioned RHEL EDPM nodes"
-	@printf "\n\033[1m3. Teardown\033[0m\n"
+	@printf "\n\033[1m4. Deploy (multi-instance: multi-rhoso)\033[0m\n"
+	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-infrastructure "Deploy shared infrastructure: operators, MetalLB, NMState, cinder MachineConfigs"
+	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-instance "Deploy instance MULTI_RHOSO_INSTANCE (1, 2, ...) with EDPM_TOTAL_NODES EDPM nodes"
+	@printf "\n\033[1m5. Teardown\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean_openstack_dataplane "Delete the EDPM nodes"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean_openstack_controlplane "Delete the OpenStack workload and the OCP host cluster"
-	@printf "\n\033[1m4. Verify\033[0m\n"
+	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-clean-instance "Remove multi-rhoso instance MULTI_RHOSO_INSTANCE"
+	@printf "  \033[36m%-35s\033[0m %s\n" clean-openshift "Remove the OpenShift (CRC) VM"
+	@printf "  \033[36m%-35s\033[0m %s\n" clean-all "Remove everything: all EDPM VMs and the CRC VM (ground zero)"
+	@printf "\n\033[1m6. Verify\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" verify_openstack_controlplane "Verify CRC version, OpenShift version and control plane readiness"
 	@printf "  \033[36m%-35s\033[0m %s\n" verify_openstack_dataplane "Verify dataplane deployment, nova computes, hypervisors and cinder services"
 	@echo ""
@@ -146,36 +171,27 @@ else
 	@cd $(INSTALL_YAMLS_DIR) && git remote update && git checkout origin/$(INSTALL_YAMLS_BRANCH)
 endif
 
+.PHONY: ensure_multi-rhoso
+ensure_multi-rhoso: ## Clone or update the multi-rhoso repository
+ifeq (,$(wildcard $(MULTI_RHOSO_DIR)))
+	@git clone -b $(MULTI_RHOSO_BRANCH) $(MULTI_RHOSO_REPO) $(MULTI_RHOSO_DIR)
+else
+	@cd $(MULTI_RHOSO_DIR) && git remote update && git checkout origin/$(MULTI_RHOSO_BRANCH)
+endif
+
+# Basic tooling and OpenShift clients live in multi-rhoso
 .PHONY: prerequisites
-prerequisites: ensure_install_yamls ## Install basic tools and download install_yamls devsetup tools
-	@sudo dnf -y install gcc-c++ zip pciutils squid wget curl python tar yq kustomize ansible
-	@make -C $(INSTALL_YAMLS_DIR)/devsetup download_tools
+prerequisites: ensure_multi-rhoso ## Install basic tools and download install_yamls devsetup tools
+	@$(MAKE) -C $(MULTI_RHOSO_DIR) prerequisites
 
 .PHONY: ensure_openshift_client
-ensure_openshift_client: ## Installs OpenShift Client if it doesn't exist in $PATH
-ifeq (,$(shell which oc 2>/dev/null))
-	$(info Downloading the OpenShift Client $(OPENSHIFT_RELEASE))
-	@mkdir -p $(HOME)/bin
-	@wget https://mirror.openshift.com/pub/openshift-v4/clients/ocp/$(OPENSHIFT_RELEASE)/openshift-client-linux.tar.gz || { \
-		echo "Error: Failed to download openshift-client-linux.tar.gz" >&2; \
-		echo "Be sure to set a valid OPENSHIFT_RELEASE, see https://mirror.openshift.com/pub/openshift-v4/clients/ocp/" >&2; \
-		exit 1; \
-	}
-	@tar -xzf openshift-client-linux.tar.gz -C $(HOME)/bin oc
-	@rm -f openshift-client-linux.tar.gz
-endif
+ensure_openshift_client: ensure_multi-rhoso ## Installs OpenShift Client if it doesn't exist in $PATH
+	@$(MAKE) -C $(MULTI_RHOSO_DIR) ensure_openshift_client OPENSHIFT_RELEASE=$(OPENSHIFT_RELEASE)
 
 .PHONY: ensure_openshift_install
-ensure_openshift_install: ensure_openshift_client check-var-PULL_SECRET ## Installs OpenShift Installer if it doesn't exist in $PATH
-ifeq (,$(shell which openshift-install 2>/dev/null))
-	$(info Downloading the OpenShift Installer $(OPENSHIFT_RELEASE))
-	@RELEASE_IMAGE=$$(curl -s https://mirror.openshift.com/pub/openshift-v4/x86_64/clients/ocp/$(OPENSHIFT_RELEASE)/release.txt | grep 'Pull From: quay.io' | awk -F ' ' '{print $$3}'); \
-	if [ -z "$$RELEASE_IMAGE" ]; then \
-		echo "Error: Failed to retrieve RELEASE_IMAGE from OpenShift mirror" >&2; \
-		exit 1; \
-	fi; \
-	$(OPENSHIFT_CLIENT) adm release extract --registry-config "$(PULL_SECRET)" --command=openshift-install --to "$(HOME)/bin/" $$RELEASE_IMAGE
-endif
+ensure_openshift_install: ensure_multi-rhoso ## Installs OpenShift Installer if it doesn't exist in $PATH
+	@$(MAKE) -C $(MULTI_RHOSO_DIR) ensure_openshift_install \
+		OPENSHIFT_RELEASE=$(OPENSHIFT_RELEASE) PULL_SECRET="$$(realpath $(PULL_SECRET))"
 
 # install_yamls' crc-setup.sh only downloads the CRC binary when 'crc' is not
 # in PATH. Remove any binary whose version differs from CRC_VERSION so the
@@ -199,15 +215,51 @@ ensure_crc_binary:
 		fi; \
 	fi
 
+##@ MULTI-RHOSO MODE
+.PHONY: openshift
+openshift: ensure_multi-rhoso check-var-PULL_SECRET ensure_crc_binary ## Deploy OpenShift (CRC) + dev tools
+	@$(MAKE) -C $(MULTI_RHOSO_DIR) openshift \
+		PULL_SECRET="$$(realpath $(PULL_SECRET))" CRC_VERSION=$(CRC_VERSION) \
+		CPUS=$(CRC_CPUS) MEMORY=$(CRC_RAM) DISK=$(CRC_DISK)
+
+.PHONY: multi-rhoso-infrastructure
+multi-rhoso-infrastructure: ensure_multi-rhoso ## Deploy shared multi-rhoso infrastructure (operators, MetalLB, NMState, cinder MachineConfigs)
+	@$(MAKE) -C $(MULTI_RHOSO_DIR) infrastructure
+
+.PHONY: multi-rhoso-instance
+multi-rhoso-instance: ensure_multi-rhoso ## Deploy multi-rhoso instance MULTI_RHOSO_INSTANCE (1, 2, ...) with EDPM_TOTAL_NODES EDPM nodes
+	@cd $(MULTI_RHOSO_DIR) && \
+		if [ -f config/rhoso$(MULTI_RHOSO_INSTANCE).local.sh ]; then \
+			. ./config/rhoso$(MULTI_RHOSO_INSTANCE).local.sh; \
+		else \
+			. ./config/rhoso$(MULTI_RHOSO_INSTANCE).example.sh; \
+		fi && \
+		EDPM_TOTAL_NODES=$(EDPM_TOTAL_NODES) $(MAKE) instance
+
+.PHONY: multi-rhoso-clean-instance
+multi-rhoso-clean-instance: ensure_multi-rhoso ## Remove multi-rhoso instance MULTI_RHOSO_INSTANCE
+	@cd $(MULTI_RHOSO_DIR) && \
+		if [ -f config/rhoso$(MULTI_RHOSO_INSTANCE).local.sh ]; then \
+			. ./config/rhoso$(MULTI_RHOSO_INSTANCE).local.sh; \
+		else \
+			. ./config/rhoso$(MULTI_RHOSO_INSTANCE).example.sh; \
+		fi && \
+		$(MAKE) clean-instance
+
+.PHONY: clean-openshift
+clean-openshift: ensure_multi-rhoso ## Remove the OpenShift (CRC) VM deployed by multi-rhoso
+	@$(MAKE) -C $(MULTI_RHOSO_DIR) clean-openshift
+
+.PHONY: clean-all
+clean-all: ensure_multi-rhoso ## Remove everything: all EDPM VMs and the CRC VM (ground zero)
+	@$(MAKE) -C $(MULTI_RHOSO_DIR) clean-all
+
 ##@ DEPLOY OPENSTACK CONTROL PLANE
 # Deploy with: PULL_SECRET=~/pull-secret make deploy_openstack_k8s_controlplane
 # Productized (RHOSO): PULL_SECRET=~/pull-secret make deploy_rhoso_controlplane
 .PHONY: deploy_openstack_k8s_controlplane
-deploy_openstack_k8s_controlplane: check-var-PULL_SECRET prerequisites ensure_crc_binary ## Deploy OCP (CRC) + RHOSO operators + control plane with Cinder LVM and Swift backup
-	@echo Deploying OCP using CRC $(CRC_VERSION)
+deploy_openstack_k8s_controlplane: check-var-PULL_SECRET prerequisites ensure_install_yamls ensure_openshift_client ## Deploy RHOSO operators + control plane with Cinder LVM and Swift backup
 	@PATH="$(HOME)/bin:$$PATH" make -C $(INSTALL_YAMLS_DIR) secrets
-	@PATH="$(HOME)/bin:$$PATH" \
-		make -C $(INSTALL_YAMLS_DIR)/devsetup PULL_SECRET=$$(realpath $(PULL_SECRET)) CRC_VERSION=$(CRC_VERSION) CPUS=$(CRC_CPUS) MEMORY=$(CRC_RAM) DISK=$(CRC_DISK) crc crc_attach_default_interface
 	@PATH="$(HOME)/bin:$$PATH"; eval "$$(crc oc-env)" && \
 	echo Deploying storage and secrets && \
 	( make -C $(INSTALL_YAMLS_DIR) OUT=$(abspath $(INSTALL_YAMLS_DIR)/out) crc_storage || make -C $(INSTALL_YAMLS_DIR) OUT=$(abspath $(INSTALL_YAMLS_DIR)/out) crc_storage ) && \
