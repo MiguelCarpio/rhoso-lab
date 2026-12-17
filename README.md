@@ -4,9 +4,12 @@ Automated deployment toolkit for an OpenStack on OpenShift lab on a single host 
 
 This is a wrapper of:
 
-- **OpenShift via CRC** — pinned CRC version (OpenShift 4.20.5), using the
-  devsetup from [install_yamls](https://github.com/openstack-k8s-operators/install_yamls.git).
-- **OpenStack control plane with Cinder** — from the cinder-operator
+- **OpenShift via CRC** — pinned CRC version (OpenShift 4.20.5), deployed by
+  [multi-rhoso](https://github.com/rhos-vaf/multi-rhoso), which wraps the
+  [install_yamls](https://github.com/openstack-k8s-operators/install_yamls.git)
+  devsetup.
+- **OpenStack operators and control plane** — deployed via the install_yamls
+  operator targets; the control plane CR is rendered from the cinder-operator
   [LVM nvme-tcp sample](https://github.com/openstack-k8s-operators/cinder-operator/tree/main/config/samples/backends/lvm/nvme-tcp)
   (includes Swift-backed cinderBackup and the LVM/nvme MachineConfigs).
 - **EDPM dataplane** — libvirt VMs provisioned via install_yamls devsetup
@@ -33,17 +36,23 @@ has sane defaults for everything except the pull secret — download it from
 By default the dataplane targets deploy two EDPM compute nodes;
 customize with `EDPM_TOTAL_NODES`.
 
+**OpenShift (CRC)**
+
+```bash
+PULL_SECRET=~/pull-secret make openshift     # CRC (via multi-rhoso)
+```
+
 **Community (openstack-k8s-operators)**
 
 ```bash
-PULL_SECRET=~/pull-secret make deploy_openstack_k8s_controlplane   # CRC + operators + control plane
-make deploy_openstack_k8s_dataplane                                 # EDPM VMs + dataplane
+make deploy_openstack_k8s_controlplane       # operators + control plane
+make deploy_openstack_k8s_dataplane          # EDPM VMs + dataplane
 ```
 
 **Productized (RHOSO)**
 
 ```bash
-PULL_SECRET=~/pull-secret make deploy_rhoso_controlplane
+make deploy_rhoso_controlplane
 ```
 
 RHOSO 18.0 supports RHEL 9.2/9.4/9.6 data plane nodes only; deploy the
@@ -123,3 +132,8 @@ make clean_openstack_controlplane # Delete the OpenStack workload and the OCP ho
 ## Command reference
 
 Run `make help` for the target reference.
+
+## Multiple RHOSO instances
+
+To deploy more than one isolated RHOSO instance on the same host, see
+[MULTI_RHOSO.md](MULTI_RHOSO.md).
