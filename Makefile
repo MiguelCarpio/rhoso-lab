@@ -100,10 +100,10 @@ OPENSHIFT_RELEASE ?= stable-4.20
 MULTI_RHOSO_REPO ?= https://github.com/rhos-vaf/multi-rhoso.git
 MULTI_RHOSO_BRANCH ?= main
 MULTI_RHOSO_DIR ?= out/multi-rhoso
-# Instance number for multi-rhoso-instance / multi-rhoso-clean-instance:
-# sources config/rhoso<N>.local.sh (preferred) or config/rhoso<N>.example.sh
-# from the multi-rhoso checkout.
-MULTI_RHOSO_INSTANCE ?= 1
+# Instance configuration for multi-rhoso-instance / multi-rhoso-clean-instance:
+# path to the instance config file. Example configurations live in
+# config/multi-rhoso/; copy one to *.local.sh to customize it.
+MULTI_RHOSO_INSTANCE_CONFIG ?=
 
 # ============================================================================
 # VALIDATION
@@ -119,6 +119,12 @@ check-var-%:
 		echo "Error: PULL_SECRET file not found: $($(*))"; \
 		echo "Hint: download it from https://console.redhat.com/openshift/create/local"; \
 		echo "      or point PULL_SECRET at an existing file (default: ~/pull-secret)"; \
+		exit 1; \
+	fi
+	@if [ "$*" = "MULTI_RHOSO_INSTANCE_CONFIG" ] && [ ! -f "$($(*))" ]; then \
+		echo "Error: MULTI_RHOSO_INSTANCE_CONFIG file not found: $($(*))"; \
+		echo "Hint: example configurations are in config/multi-rhoso/"; \
+		echo "      e.g. MULTI_RHOSO_INSTANCE_CONFIG=config/multi-rhoso/rhoso1.example.sh"; \
 		exit 1; \
 	fi
 
@@ -148,11 +154,11 @@ help:
 	@printf "  \033[36m%-35s\033[0m %s\n" deploy_rhoso_dataplane "Deploy the dataplane on the preprovisioned RHEL EDPM nodes"
 	@printf "\n\033[1m4. Deploy (multi-instance: multi-rhoso)\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-infrastructure "Deploy shared infrastructure: operators, MetalLB, NMState, cinder MachineConfigs"
-	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-instance "Deploy instance MULTI_RHOSO_INSTANCE (1, 2, ...) with EDPM_TOTAL_NODES EDPM nodes"
+	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-instance "Deploy the multi-rhoso instance defined by MULTI_RHOSO_INSTANCE_CONFIG"
 	@printf "\n\033[1m5. Teardown\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean_openstack_dataplane "Delete the EDPM nodes"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean_openstack_controlplane "Delete the OpenStack workload and the OCP host cluster"
-	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-clean-instance "Remove multi-rhoso instance MULTI_RHOSO_INSTANCE"
+	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-clean-instance "Remove the multi-rhoso instance defined by MULTI_RHOSO_INSTANCE_CONFIG"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean-openshift "Remove the OpenShift (CRC) VM"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean-all "Remove everything: all EDPM VMs and the CRC VM (ground zero)"
 	@printf "\n\033[1m6. Verify\033[0m\n"
@@ -227,23 +233,15 @@ multi-rhoso-infrastructure: ensure_multi-rhoso ## Deploy shared multi-rhoso infr
 	@$(MAKE) -C $(MULTI_RHOSO_DIR) infrastructure
 
 .PHONY: multi-rhoso-instance
-multi-rhoso-instance: ensure_multi-rhoso ## Deploy multi-rhoso instance MULTI_RHOSO_INSTANCE (1, 2, ...) with EDPM_TOTAL_NODES EDPM nodes
+multi-rhoso-instance: ensure_multi-rhoso check-var-MULTI_RHOSO_INSTANCE_CONFIG ## Deploy the multi-rhoso instance defined by MULTI_RHOSO_INSTANCE_CONFIG
 	@cd $(MULTI_RHOSO_DIR) && \
-		if [ -f config/rhoso$(MULTI_RHOSO_INSTANCE).local.sh ]; then \
-			. ./config/rhoso$(MULTI_RHOSO_INSTANCE).local.sh; \
-		else \
-			. ./config/rhoso$(MULTI_RHOSO_INSTANCE).example.sh; \
-		fi && \
-		EDPM_TOTAL_NODES=$(EDPM_TOTAL_NODES) $(MAKE) instance
+		. $(CURDIR)/$(MULTI_RHOSO_INSTANCE_CONFIG) && \
+		$(MAKE) instance
 
 .PHONY: multi-rhoso-clean-instance
-multi-rhoso-clean-instance: ensure_multi-rhoso ## Remove multi-rhoso instance MULTI_RHOSO_INSTANCE
+multi-rhoso-clean-instance: ensure_multi-rhoso check-var-MULTI_RHOSO_INSTANCE_CONFIG ## Remove the multi-rhoso instance defined by MULTI_RHOSO_INSTANCE_CONFIG
 	@cd $(MULTI_RHOSO_DIR) && \
-		if [ -f config/rhoso$(MULTI_RHOSO_INSTANCE).local.sh ]; then \
-			. ./config/rhoso$(MULTI_RHOSO_INSTANCE).local.sh; \
-		else \
-			. ./config/rhoso$(MULTI_RHOSO_INSTANCE).example.sh; \
-		fi && \
+		. $(CURDIR)/$(MULTI_RHOSO_INSTANCE_CONFIG) && \
 		$(MAKE) clean-instance
 
 .PHONY: clean-openshift

@@ -1,1 +1,4 @@
 out/
+config/multi-rhoso/*.sh
+!config/multi-rhoso/rhoso1.example.sh
+!config/multi-rhoso/rhoso2.example.sh
