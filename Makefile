@@ -110,7 +110,16 @@ MULTI_RHOSO_INSTANCE_CONFIG ?=
 # ============================================================================
 
 .PHONY: check-var-%
+# Generic required-variable guard. Variable-specific blocks must come
+# BEFORE the generic empty check: they emit their own hint on the unset
+# case, which the generic check would exit before reaching.
 check-var-%:
+	@if [ "$*" = "MULTI_RHOSO_INSTANCE_CONFIG" ] && [ ! -f "$($(*))" ]; then \
+		echo "Error: MULTI_RHOSO_INSTANCE_CONFIG file not found: $($(*))"; \
+		echo "Hint: example configurations are in config/multi-rhoso/"; \
+		echo "      e.g. MULTI_RHOSO_INSTANCE_CONFIG=config/multi-rhoso/rhoso1.example.sh"; \
+		exit 1; \
+	fi
 	@if [ -z "$($(*))" ]; then \
 		echo "Error: $* is required but not set"; \
 		exit 1; \
@@ -119,12 +128,6 @@ check-var-%:
 		echo "Error: PULL_SECRET file not found: $($(*))"; \
 		echo "Hint: download it from https://console.redhat.com/openshift/create/local"; \
 		echo "      or point PULL_SECRET at an existing file (default: ~/pull-secret)"; \
-		exit 1; \
-	fi
-	@if [ "$*" = "MULTI_RHOSO_INSTANCE_CONFIG" ] && [ ! -f "$($(*))" ]; then \
-		echo "Error: MULTI_RHOSO_INSTANCE_CONFIG file not found: $($(*))"; \
-		echo "Hint: example configurations are in config/multi-rhoso/"; \
-		echo "      e.g. MULTI_RHOSO_INSTANCE_CONFIG=config/multi-rhoso/rhoso1.example.sh"; \
 		exit 1; \
 	fi
 
