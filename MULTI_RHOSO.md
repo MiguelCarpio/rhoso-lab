@@ -22,7 +22,7 @@ wraps install_yamls:
 
 ```bash
 # 1. OpenShift (CRC) + development tools
-PULL_SECRET=~/pull-secret make openshift
+PULL_SECRET=~/pull-secret CRC_CPUS=16 CRC_RAM=65536 CRC_DISK=300 make openshift
 
 # 2. Shared infrastructure (MetalLB, NMState, operators)
 make multi-rhoso-infrastructure

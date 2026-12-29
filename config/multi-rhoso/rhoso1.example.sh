@@ -82,9 +82,9 @@ export DATAPLANE_COMPUTE_0_NAME="edpm-compute-0"
 # DNS for EDPM firstboot config (libvirt dnsmasq; answers all virbr0 subnets)
 # export EDPM_DNS_SERVER="192.168.122.1"
 
-# EDPM VM sizing (this file wins over multi-rhoso's Makefile defaults)
-export EDPM_CPUS="8"
-export EDPM_RAM="20"
+# EDPM VM sizing
+export EDPM_CPUS="4"
+export EDPM_RAM="12"
 export EDPM_DISK="70"
 
 # EDPM nodes per instance (Makefile default: 1). Node i gets
