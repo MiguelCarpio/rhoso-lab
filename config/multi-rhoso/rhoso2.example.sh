@@ -1,38 +1,46 @@
 #!/bin/bash
-# Example RHOSO Instance 2 Configuration File
+# RHOSO instance configuration (multi-rhoso mode)
 #
-# Companion to rhoso1.example.sh — forms a consistent pair of two
-# instances with disjoint subnets, non-overlapping MetalLB pools and unique
-# EDPM nodes. See rhoso1.example.sh for the full option reference; this file
-# only documents what MUST differ between two instances on the same cluster.
+# Sourced by `make multi-rhoso-instance MULTI_RHOSO_INSTANCE_CONFIG=<this file>`
+# and `make multi-rhoso-clean-instance MULTI_RHOSO_INSTANCE_CONFIG=<this file>`.
+# To customize, copy this file to a *.local.sh sibling and edit the copy; the
+# copy takes precedence.
 #
-# Usage:
-#   1. Copy this file: cp config/multi-rhoso/rhoso2.example.sh config/multi-rhoso/rhoso2.local.sh
-#   2. Edit rhoso2.local.sh with your values (it takes precedence)
-#   3. Deploy: make multi-rhoso-instance MULTI_RHOSO_INSTANCE_CONFIG=config/multi-rhoso/rhoso2.local.sh
+# The per-instance values form a consistent pair with the other rhosoN.sh
+# files here (disjoint subnets, non-overlapping pools, unique EDPM nodes).
+# Keep the pairs consistent or nothing will deploy.
 #
 # MUST differ from every other instance on this cluster:
 #   - NAMESPACE
 #   - All NETWORK_*_ADDRESS_PREFIX subnets (pattern: 172.[16+INSTANCE].[VLAN])
 #   - NNCP_CTLPLANE_IP_ADDRESS_SUFFIX (instance N anchor = .9+N)
 #   - CTLPLANE_METALLB_POOL range (instance N slice = .(70+10N)-(79+10N))
-#   - DATAPLANE_COMPUTE_0_IP/_NAME (its own EDPM VM, slice .215+ and suffix 10+)
+#   - DATAPLANE_COMPUTE_0_IP/_NAME (its own EDPM VM, own IP slice and VM suffix)
 
 # ============================================================================
 # REQUIRED CONFIGURATION - unique per instance
 # ============================================================================
 
-# Namespace (MUST differ from instance 1)
+# Namespace: unique per instance (openstack, rhoso1, production, ...)
 export NAMESPACE="rhoso2"
 
 # ============================================================================
-# NETWORK ADDRESSING - 172.18.X.0/24 range (disjoint from instance 1's 172.17.X)
+# NETWORK ADDRESSING - unique per instance, non-overlapping with all others
 # ============================================================================
+# Pattern: VLAN subnets are per-instance: 172.[16+INSTANCE].[VLAN].0/24
+#          (this instance: the NETWORK_*_ADDRESS_PREFIX values below).
+# CTLPLANE is the SHARED 192.168.122.0/24 (the libvirt default network),
+# sliced per instance - see CONFIGURATION.md for the full allocation table:
+#   anchors .10-.14   (instance N = .9+N)
+#   pods    .30-.70   (shared window, whereabouts deduplicates globally)
+#   pools   .80-.129  (instance N = .(70+10N) .. .(79+10N))
+#   EDPM    .205-.254 (instance N = .(195+10N) .. .(204+10N), 10 per instance)
+#   VMs     edpm-compute-<10*(N-1)+i> (10-wide suffix blocks per instance)
+# Slices are disjoint by construction - instances cannot collide.
 
-# Ctlplane Network: instance 2's own /24 (legacy shared 192.168.122.0/24 is
-# instance 1's); the shared subnet is sliced per instance
+# Ctlplane Network (shared 192.168.122.0/24, sliced per instance)
 export NNCP_CTLPLANE_IP_ADDRESS_PREFIX="192.168.122"
-export NNCP_CTLPLANE_IP_ADDRESS_SUFFIX="11"
+export NNCP_CTLPLANE_IP_ADDRESS_SUFFIX="11"            # node anchor IP (instance N = .9+N)
 
 # Internal API Network (VLAN 20)
 export NETWORK_INTERNALAPI_ADDRESS_PREFIX="172.18.20"
@@ -55,15 +63,14 @@ export NETWORK_DESIGNATE_EXT_ADDRESS_PREFIX="172.18.26"
 # ============================================================================
 # METALLB IP POOLS - unique per instance
 # ============================================================================
-
-# Ctlplane VIPs (inside instance 2's own /24)
+# Ctlplane VIPs (inside this instance's shared-/24 slice)
 export CTLPLANE_METALLB_POOL="192.168.122.90-192.168.122.99"
 
 # ============================================================================
 # DATA PLANE - unique per instance
 # ============================================================================
-# EDPM compute node: its own VM (unique libvirt name across instances),
-# IP inside instance 2's .210+ slice
+# EDPM compute node (IP inside this instance's .210+ slice; hostname must
+# match the VM created by `make edpm`)
 export DATAPLANE_COMPUTE_IP="192.168.122.215"
 export DATAPLANE_COMPUTE_0_IP="192.168.122.215"
 export DATAPLANE_COMPUTE_0_NAME="edpm-compute-10"
@@ -82,7 +89,7 @@ export EDPM_DISK="70"
 
 # EDPM nodes per instance (Makefile default: 1). Node i gets
 # DATAPLANE_COMPUTE_0_IP+i and the name edpm-compute-<suffix+i>:
-#   EDPM_TOTAL_NODES=3 → .215, .216, .217 (rhoso2's slice)
+#   EDPM_TOTAL_NODES=3 → DATAPLANE_COMPUTE_0_IP, +1, +2
 export EDPM_TOTAL_NODES="2"
 
 
@@ -96,7 +103,7 @@ if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
     exit 1
 fi
 
-echo "RHOSO instance 2 configuration loaded from: ${BASH_SOURCE[0]}"
+echo "RHOSO instance configuration loaded from: ${BASH_SOURCE[0]}"
 echo ""
 echo "Configuration summary:"
 echo "  * Namespace:           ${NAMESPACE}"
