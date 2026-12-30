@@ -434,7 +434,7 @@ deploy_rhoso_dataplane: ensure_install_yamls ensure_openshift_client ## Deploy t
 	@PATH="$(HOME)/bin:$$PATH"; \
 	RHEL_VMS=true; i=0; \
 	while [ $$i -lt $(EDPM_TOTAL_NODES) ]; do \
-		if ! virsh domstate edpm-compute-$$i 2>/dev/null | grep -q running \
+		if ! virsh -c qemu:///system domstate edpm-compute-$$i 2>/dev/null | grep -q running \
 			|| ! qemu-img info -U --backing-chain "$(HOME)/.crc/machines/crc/edpm-compute-$$i.qcow2" 2>/dev/null \
 				| grep -q "$(RHEL_IMAGE_DISTRIBUTION).qcow2"; then \
 			RHEL_VMS=false; \
