@@ -1,3 +1,7 @@
+> ## This is the `architecture` lab branch
+>
+> The lab guide lives in **[GUIDE.md](GUIDE.md)** — start there.
+
 # RHOSO Lab
 
 Automated deployment toolkit for an OpenStack on OpenShift lab on a single host — community (openstack-k8s-operators) or productized (RHOSO): OpenShift via CRC, an OpenStack control plane with Cinder (LVM/nvme-tcp) and Swift-backed cinderBackup, and EDPM compute nodes as libvirt VMs.
