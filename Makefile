@@ -22,6 +22,10 @@
 # Pull secret (https://console.redhat.com/openshift/create/local)
 PULL_SECRET ?= $(HOME)/pull-secret
 
+# OpenStack control plane namespace (single-instance default: openstack;
+# multi-rhoso instances use their own, e.g. rhoso1)
+NAMESPACE ?= openstack
+
 # CRC / OpenShift version pinning: CRC 2.57.0 ships OpenShift 4.20.5.
 # NOTE: install_yamls' crc-setup.sh only downloads the CRC binary when 'crc'
 # is NOT already in PATH, so this Makefile removes a mismatched binary before
@@ -149,24 +153,27 @@ help:
 	@echo "Targets:"
 	@printf "\033[1m1. OpenShift (CRC)\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" openshift "Deploy OpenShift (CRC) + dev tools (via multi-rhoso)"
-	@printf "\n\033[1m2. Deploy (community: openstack-k8s-operators)\033[0m\n"
+	@printf "\n\033[1m2. Deploy\033[0m\n"
+	@printf "  \033[2mcommunity: openstack-k8s-operators\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" deploy_openstack_k8s_controlplane "Deploy OpenStack operators + control plane with Cinder LVM and Swift backup"
 	@printf "  \033[36m%-35s\033[0m %s\n" deploy_openstack_k8s_dataplane "Deploy EDPM compute VMs (CentOS Stream) and provision the dataplane"
-	@printf "\n\033[1m3. Deploy (productized: RHOSO)\033[0m\n"
+	@printf "\n  \033[2mproductized: RHOSO\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" deploy_rhoso_controlplane "Deploy the productized (RHOSO) control plane from the redhat-operators catalog"
 	@printf "  \033[36m%-35s\033[0m %s\n" deploy_rhoso_dataplane "Deploy the dataplane on the preprovisioned RHEL EDPM nodes"
-	@printf "\n\033[1m4. Deploy (multi-instance: multi-rhoso)\033[0m\n"
+	@printf "\n  \033[2mmulti-instance: multi-rhoso\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-infrastructure "Deploy shared infrastructure: operators, MetalLB, NMState, cinder MachineConfigs"
 	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-instance "Deploy the multi-rhoso instance defined by MULTI_RHOSO_INSTANCE_CONFIG"
+	@printf "\n\033[1m3. Verify\033[0m\n"
+	@printf "  \033[36m%-35s\033[0m %s\n" verify_openstack_controlplane "Verify CRC version, OpenShift version and control plane readiness"
+	@printf "  \033[36m%-35s\033[0m %s\n" verify_openstack_dataplane "Verify dataplane deployment, nova computes, hypervisors and cinder services"
+	@printf "\n\033[1m4. OpenStack\033[0m\n"
+	@printf "  \033[36m%-35s\033[0m %s\n" setup_openstack_clouds "Configure the local OpenStack CLI (credentials from the openstackclient pod)"
 	@printf "\n\033[1m5. Teardown\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean_openstack_dataplane "Delete the EDPM nodes"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean_openstack_controlplane "Delete the OpenStack workload and the OCP host cluster"
 	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-clean-instance "Remove the multi-rhoso instance defined by MULTI_RHOSO_INSTANCE_CONFIG"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean-openshift "Remove the OpenShift (CRC) VM"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean-all "Remove everything: all EDPM VMs and the CRC VM (ground zero)"
-	@printf "\n\033[1m6. Verify\033[0m\n"
-	@printf "  \033[36m%-35s\033[0m %s\n" verify_openstack_controlplane "Verify CRC version, OpenShift version and control plane readiness"
-	@printf "  \033[36m%-35s\033[0m %s\n" verify_openstack_dataplane "Verify dataplane deployment, nova computes, hypervisors and cinder services"
 	@echo ""
 
 .DEFAULT_GOAL := help
@@ -254,6 +261,28 @@ clean-openshift: ensure_multi-rhoso ## Remove the OpenShift (CRC) VM deployed by
 .PHONY: clean-all
 clean-all: ensure_multi-rhoso ## Remove everything: all EDPM VMs and the CRC VM (ground zero)
 	@$(MAKE) -C $(MULTI_RHOSO_DIR) clean-all
+
+##@ OPENSTACK CLI
+.PHONY: ensure_openstack_client
+ensure_openstack_client: ## Install the OpenStack CLI (python-openstackclient) if not present
+	@if command -v openstack >/dev/null 2>&1; then \
+		echo "OpenStack CLI already installed: $$(openstack --version 2>/dev/null | head -1)"; \
+	else \
+		echo "Installing the OpenStack CLI (python-openstackclient)..."; \
+		sudo dnf -y install python3-pip; \
+		pip3 install python-openstackclient; \
+	fi
+
+.PHONY: setup_openstack_clouds
+setup_openstack_clouds: ensure_openstack_client ## Configure the local OpenStack CLI (credentials from the openstackclient pod)
+	@PATH="$(HOME)/bin:$$PATH"; eval "$$(crc oc-env)" && \
+	mkdir -p $(HOME)/.config/openstack && \
+	oc cp -n $(NAMESPACE) openstackclient:.config/openstack/clouds.yaml $(HOME)/.config/openstack/clouds.yaml && \
+	oc cp -n $(NAMESPACE) openstackclient:.config/openstack/secure.yaml $(HOME)/.config/openstack/secure.yaml && \
+	oc get secret rootca-public -n $(NAMESPACE) -o json | jq -r '.data."ca.crt"' | base64 -d > $(HOME)/.config/openstack/rhoso.crt && \
+	yq eval ".clouds.default |= ({\"cacert\": \"$$(realpath $(HOME)/.config/openstack/rhoso.crt)\"} + .)" -i $(HOME)/.config/openstack/clouds.yaml && \
+	echo "" && \
+	echo "OpenStack CLI configured (OS_CLOUD=default): try 'openstack token issue'"
 
 ##@ DEPLOY OPENSTACK CONTROL PLANE
 # Deploy with: PULL_SECRET=~/pull-secret make deploy_openstack_k8s_controlplane
