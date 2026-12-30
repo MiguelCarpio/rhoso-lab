@@ -169,9 +169,12 @@ help:
 	@printf "\n\033[1m4. OpenStack\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" setup_openstack_clouds "Configure the local OpenStack CLI (credentials from the openstackclient pod)"
 	@printf "\n\033[1m5. Teardown\033[0m\n"
+	@printf "  \033[2msingle-instance: community or RHOSO\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean_openstack_dataplane "Delete the EDPM nodes"
-	@printf "  \033[36m%-35s\033[0m %s\n" clean_openstack_controlplane "Delete the OpenStack workload and the OCP host cluster"
+	@printf "  \033[36m%-35s\033[0m %s\n" clean_openstack_controlplane "Delete the OpenStack workload and operators"
+	@printf "\n  \033[2mmulti-instance: multi-rhoso\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" multi-rhoso-clean-instance "Remove the multi-rhoso instance defined by MULTI_RHOSO_INSTANCE_CONFIG"
+	@printf "\n  \033[2mcluster (any deployment method)\033[0m\n"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean-openshift "Remove the OpenShift (CRC) VM"
 	@printf "  \033[36m%-35s\033[0m %s\n" clean-all "Remove everything: all EDPM VMs and the CRC VM (ground zero)"
 	@echo ""
@@ -322,7 +325,6 @@ deploy_rhoso_controlplane: ## Deploy the productized (RHOSO) control plane from 
 .PHONY: deploy_openstack_k8s_dataplane
 deploy_openstack_k8s_dataplane: ensure_install_yamls ensure_openshift_client ## Deploy EDPM compute VMs and provision the dataplane
 	@PATH="$(HOME)/bin:$$PATH"; eval "$$(crc oc-env)" && \
-	oc login -u kubeadmin -p $$(grep KUBEADMIN_PWD $(INSTALL_YAMLS_DIR)/.secrets.env | sed 's/.*?= *//') https://api.crc.testing:6443 && \
 	if [ -n "$(CENTOS_STREAM_VERSION)" ]; then export CENTOS_STREAM_VERSION="$(CENTOS_STREAM_VERSION)"; fi && \
 	echo Creating $(EDPM_TOTAL_NODES) EDPM compute VMs && \
 	EDPM_TOTAL_NODES=$(EDPM_TOTAL_NODES) EDPM_COMPUTE_VCPUS=$(EDPM_CPUS) \
@@ -444,7 +446,6 @@ deploy_rhoso_dataplane: ensure_install_yamls ensure_openshift_client ## Deploy t
 		$(MAKE) deploy_rhoso_edpm_compute; \
 	fi && \
 	eval "$$(crc oc-env)" && \
-	oc login -u kubeadmin -p $$(grep KUBEADMIN_PWD $(INSTALL_YAMLS_DIR)/.secrets.env | sed 's/.*?= *//') https://api.crc.testing:6443 && \
 	SECRETS="" && \
 	if [ -n "$(RHSM_ORG)" ] && [ -n "$(RHSM_ACTIVATION_KEY)" ]; then \
 		oc create secret generic subscription-manager -n openstack --dry-run=client -o yaml \
@@ -486,29 +487,28 @@ verify_openstack_controlplane: ## Verify CRC version, OpenShift version and cont
 	@PATH="$(HOME)/bin:$$PATH" crc version
 	@PATH="$(HOME)/bin:$$PATH"; eval "$$(crc oc-env)" && \
 	oc get clusterversion && \
-	oc get openstackcontrolplane -A
+	oc get openstackcontrolplane -n $(NAMESPACE)
 
 .PHONY: verify_openstack_dataplane
 verify_openstack_dataplane: ## Verify dataplane deployment, nova computes, hypervisors and cinder services
 	@PATH="$(HOME)/bin:$$PATH"; eval "$$(crc oc-env)" && \
-	if oc get openstackdataplanenodeset openstack-edpm-rhel -n openstack >/dev/null 2>&1; then \
+	if oc get openstackdataplanenodeset openstack-edpm-rhel -n $(NAMESPACE) >/dev/null 2>&1; then \
 		NODESET=openstack-edpm-rhel; DEPLOYMENT=edpm-deployment-rhel; \
 	else \
 		NODESET=openstack-edpm-ipam; DEPLOYMENT=edpm-deployment; \
 	fi && \
 	echo "Dataplane: $$DEPLOYMENT / $$NODESET" && \
-	oc get openstackdataplanedeployment $$DEPLOYMENT -n openstack && \
-	oc get openstackdataplanenodeset $$NODESET -n openstack -o jsonpath='{.status.conditions}' | jq && \
-	( oc get pods -n openstack | grep ansibleee || echo "no ansibleee pods running (expected when idle)" ) && \
-	oc -n openstack rsh openstackclient openstack compute service list && \
-	oc -n openstack rsh openstackclient openstack hypervisor list && \
-	oc -n openstack rsh openstackclient openstack volume service list
+	oc get openstackdataplanedeployment $$DEPLOYMENT -n $(NAMESPACE) && \
+	oc get openstackdataplanenodeset $$NODESET -n $(NAMESPACE) -o jsonpath='{.status.conditions}' | jq && \
+	( oc get pods -n $(NAMESPACE) | grep ansibleee || echo "no ansibleee pods running (expected when idle)" ) && \
+	oc -n $(NAMESPACE) rsh openstackclient openstack compute service list && \
+	oc -n $(NAMESPACE) rsh openstackclient openstack hypervisor list && \
+	oc -n $(NAMESPACE) rsh openstackclient openstack volume service list
 
 ##@ CLEAN OPENSTACK DATA PLANE
 .PHONY: clean_openstack_dataplane
 clean_openstack_dataplane: ensure_install_yamls ensure_openshift_client ## Delete the EDPM nodes (community and RHEL dataplanes)
 	@PATH="$(HOME)/bin:$$PATH"; eval "$$(crc oc-env)" && \
-	oc login -u kubeadmin -p $$(grep KUBEADMIN_PWD $(INSTALL_YAMLS_DIR)/.secrets.env | sed 's/.*?= *//') https://api.crc.testing:6443 && \
 	( make -C $(INSTALL_YAMLS_DIR) OUT=$(abspath $(INSTALL_YAMLS_DIR)/out) edpm_deploy_cleanup || true ) && \
 	( oc delete openstackdataplanedeployment edpm-deployment-rhel -n openstack --ignore-not-found || true ) && \
 	( oc delete openstackdataplanenodeset openstack-edpm-rhel -n openstack --ignore-not-found || true ) && \
@@ -516,8 +516,8 @@ clean_openstack_dataplane: ensure_install_yamls ensure_openshift_client ## Delet
 
 ##@ CLEAN OPENSTACK CONTROL PLANE
 .PHONY: clean_openstack_controlplane
-clean_openstack_controlplane: ensure_install_yamls ensure_openshift_client ## Delete the OpenStack workload and the OCP host cluster
+clean_openstack_controlplane: ensure_install_yamls ensure_openshift_client ## Delete the OpenStack workload and operators
 	@PATH="$(HOME)/bin:$$PATH"; eval "$$(crc oc-env)" && \
-	oc login -u kubeadmin -p $$(grep KUBEADMIN_PWD $(INSTALL_YAMLS_DIR)/.secrets.env | sed 's/.*?= *//') https://api.crc.testing:6443 && \
+	make -C $(INSTALL_YAMLS_DIR) OUT=$(abspath $(INSTALL_YAMLS_DIR)/out) openstack_deploy_cleanup || true; \
+	make -C $(INSTALL_YAMLS_DIR) OUT=$(abspath $(INSTALL_YAMLS_DIR)/out) namespace_cleanup || true; \
 	make -C $(INSTALL_YAMLS_DIR) OUT=$(abspath $(INSTALL_YAMLS_DIR)/out) openstack_cleanup || true
-	@PATH="$(HOME)/bin:$$PATH" make -C $(INSTALL_YAMLS_DIR)/devsetup crc_attach_default_interface_cleanup crc_cleanup
